@@ -97,5 +97,142 @@
     "eta2_group": 0.128277953151707,
     "eta2_cell": 0.4390191596541068
   },
-  "frozen_dev_tolerance": 1e-09
+  "frozen_dev_tolerance": 1e-09,
+  "prediction": {
+    "task": "predict that the target window 10 s ahead is unreliable, from the history window",
+    "history_window_ms": 8000,
+    "stride_ms": 2000,
+    "lead_ms": 10000,
+    "alarm_horizon_ms": 10000,
+    "cooldown_ms": 10000,
+    "arms": [
+      "B0_persistence",
+      "B1_best_rule",
+      "B2_acc_motion",
+      "M1_hr_acc",
+      "M2_plus_ppg",
+      "R_random"
+    ],
+    "fitted_arms": [
+      "M1_hr_acc",
+      "M2_plus_ppg"
+    ],
+    "onset_definition": "unreliable episode whose first target window had a reliable history window; failures already running at first observability are not onsets",
+    "cv": {
+      "scheme": "participant-grouped K-fold",
+      "n_splits": 5,
+      "fit_on": "folds != fi",
+      "score_on": "folds == fi",
+      "assertions": [
+        "no participant appears on both sides of a fold",
+        "no fold scores more than four participants",
+        "every row receives exactly one out-of-fold score"
+      ]
+    },
+    "features": {
+      "M1_hr_acc": [
+        "f_valid_hr_fraction",
+        "f_watch_hr_last_age_ms",
+        "f_vendor_hr_std",
+        "f_vendor_hr_delta",
+        "f_acc_motion"
+      ],
+      "M2_plus_ppg": [
+        "f_valid_hr_fraction",
+        "f_watch_hr_last_age_ms",
+        "f_vendor_hr_std",
+        "f_vendor_hr_delta",
+        "f_acc_motion",
+        "f_ppg_concentration",
+        "f_ppg_entropy",
+        "f_ppg_peak_exists",
+        "f_ppg_hr_disagree",
+        "f_acc_ppg_overlap"
+      ]
+    },
+    "b1_candidate_rules": [
+      "B1_rule_validfrac",
+      "B1_rule_age",
+      "B1_rule_std",
+      "B1_rule_delta",
+      "B1_rule_rankavg"
+    ],
+    "learner": {
+      "model": "LogisticRegression",
+      "C": 1.0,
+      "class_weight": "balanced",
+      "max_iter": 2000,
+      "random_state": 20261103,
+      "pipeline": "SimpleImputer(median) -> StandardScaler -> LogisticRegression",
+      "preprocessing_fitted_on": "training rows of the fold only"
+    },
+    "seed": 20261103,
+    "hyperparameter_search": "none; the learner is fixed"
+  },
+  "online_alerting": {
+    "budgets_per_hour": [
+      5.0,
+      10.0,
+      20.0,
+      40.0
+    ],
+    "warmup_windows": 100,
+    "controller_period_windows": 50,
+    "recall_denominator": "onset episodes, deduplicated",
+    "monitored_hours": "sum over participants of (last start - first start + one window) / 3.6e6, from the window grid",
+    "views": {
+      "offline": {
+        "function": "online.greedy_alarms",
+        "threshold_source": "the whole score order",
+        "lead_rule": "strictly positive lead",
+        "controller": null,
+        "interchangeable_with_causal": false
+      },
+      "controlled": {
+        "function": "online.causal_online_alarms(control=True)",
+        "threshold_source": "the participant's own past scores only",
+        "lead_rule": "strictly positive lead",
+        "controller": "proportional, from alarms already placed",
+        "interchangeable_with_causal": false
+      },
+      "uncontrolled": {
+        "function": "online.causal_online_alarms(control=False)",
+        "threshold_source": "the participant's own past scores only",
+        "lead_rule": "zero lead included",
+        "controller": null,
+        "interchangeable_with_causal": false
+      },
+      "crossthreshold": {
+        "function": "online.cross_threshold_alarms",
+        "threshold_source": "pooled scores of the training folds only",
+        "lead_rule": "zero lead included",
+        "controller": null,
+        "interchangeable_with_causal": false
+      }
+    }
+  },
+  "statistics_detail": {
+    "auroc": "tie-corrected Mann-Whitney, pooled over rows",
+    "auprc": "average precision, reported per participant and as a subject-macro mean",
+    "paired_test": "two-sided Wilcoxon signed-rank on one difference per participant",
+    "auroc_bootstrap_reps": 2000,
+    "paired_bootstrap_reps": 10000,
+    "auroc_bootstrap_seed": 20261103,
+    "undefined_resamples": "recorded as 0.5, not dropped"
+  },
+  "figure_data": {
+    "episode_max_gap_ms": 2500,
+    "trace_pre_ms": 8000,
+    "trace_post_ms": 6000,
+    "rest_bootstrap_reps": 8000,
+    "rest_bootstrap_seed": 20261104,
+    "online_series": [
+      "B1_best_rule",
+      "B2_acc_motion",
+      "M1_hr_acc",
+      "M2_plus_ppg",
+      "R_random"
+    ],
+    "missing_value_rule": "left empty; never zero-filled, interpolated or smoothed"
+  }
 }

@@ -308,3 +308,222 @@ def participant_consistency(dmap, cells_a, cells_b):
         elif pb < pa:
             n_worse += 1
     return n_better, n_worse, len(by)
+
+
+# ============================================================ causal deployment
+# `greedy_alarms` above ranks the whole evaluation set at once and is the right
+# instrument for "what does this score buy at a fixed alarm budget".  It is not an
+# online system: it needs every score before it places the first alarm.  The two
+# functions below are the deployment views, where each alarm is decided from
+# information available at that moment only.
+#
+# Three policies appear in the manuscript and they are NOT interchangeable:
+#
+#   greedy_alarms            offline ordering, whole set      -> Fig.10b
+#   causal_online_alarms     running quantile of past scores  -> Fig.S2 (control on)
+#                            with an optional controller         Fig.S3 (control off)
+#   cross_threshold_alarms   cutoff from TRAINING folds only  -> Fig.S4
+#
+# The controlled view (controller on) keeps the realised alarm rate close to the
+# nominal budget.  The uncontrolled view does not, and overshoots on bursty arms.
+# Recall from the controlled view requires a strictly positive lead; the v3 views
+# count a hit anywhere in [t, t + 10 s], zero lead included.  Numbers from
+# different policies must never be placed on one axis.
+WARMUP_WINDOWS = 100
+CONTROLLER_PERIOD = 50
+
+
+def _episode_key(events: pd.DataFrame):
+    """Alarm-to-episode identity: episode id when the caller has one, start time otherwise."""
+    if "episode_id" in events.columns:
+        return list(zip(events.participant, events.session, events.episode_id.astype(int)))
+    return list(zip(events.participant, events.session, events.t_start.astype(float)))
+
+
+def _sweep(pid, sess, tau, score, events, hours, budget, decide,
+           cooldown=COOLDOWN_MS, horizon=HORIZON_MS, strict_lead=True):
+    """One chronological pass of a causal policy.  `decide(p, t, v, used)` is asked per window.
+
+    Shared by both deployment views so that the budget, cooldown, horizon and
+    accounting cannot drift between them.  `decide` is called in time order and may
+    only use state it has accumulated itself, which is what makes the policy causal.
+    """
+    pid = np.asarray(pid)
+    sess = np.asarray(sess)
+    tau = np.asarray(tau, dtype=float)
+    score = np.asarray(score, dtype=float)
+    ev_p = events.participant.to_numpy()
+    ev_s = events.session.to_numpy()
+    ev_t = events.t_start.to_numpy(dtype=float)
+    ev_key = _episode_key(events)
+    k_budget = {p: int(round(budget * h)) for p, h in hours.items()}
+
+    order = np.lexsort((tau, sess.astype(object), pid.astype(object)))
+    used, last, det, leads = {}, {}, set(), []
+    n_fa = n_alarms = n_zero_lead = 0
+    for i in order:
+        p, s, t = pid[i], sess[i], float(tau[i])
+        v = score[i]
+        if not np.isfinite(v):
+            continue
+        if not decide(p, t, v, used):
+            continue
+        if used.get(p, 0) >= k_budget.get(p, 0):
+            continue
+        prev = last.get((p, s))
+        if prev is not None and (t - prev) < cooldown:
+            continue
+        used[p] = used.get(p, 0) + 1
+        last[(p, s)] = t
+        n_alarms += 1
+        m = (ev_p == p) & (ev_s == s) & (ev_t >= t) & (ev_t <= t + horizon)
+        if m.any():
+            j = int(np.flatnonzero(m)[np.argmin(ev_t[m])])
+            lead = float(ev_t[j] - t)
+            leads.append(lead)
+            if lead > 0 or not strict_lead:
+                det.add(ev_key[j])
+            else:
+                n_zero_lead += 1
+        else:
+            n_fa += 1
+    return {"used": used, "det": det, "leads": leads, "n_fa": n_fa,
+            "n_alarms": n_alarms, "n_zero_lead": n_zero_lead, "k_budget": k_budget}
+
+
+def _report_sweep(sw, events, hours, budget, extra=None):
+    per_rec, per_fa = {}, {}
+    det = sw["det"]
+    for p, g in events.groupby("participant"):
+        per_rec[p] = float(sum(1 for k in _episode_key(g) if k in det) / len(g))
+    for p, h in hours.items():
+        tp = sum(1 for k in det if k[0] == p)
+        per_fa[p] = float((sw["used"].get(p, 0) - tp) / max(h, 1e-9))
+    n_al = sw["n_alarms"]
+    total_hours = float(sum(hours.values()))
+    out = {
+        "denominator_kind": "onset_episode",
+        # Monitored hours are carried explicitly because every per-hour rate in
+        # this record is divided by them: a reader must be able to re-derive
+        # alarms_per_hour without guessing which hour total was used.
+        "monitored_hours": total_hours,
+        "n_onset_episodes": int(len(events)),
+        "budget_target_alarms": int(sum(sw["k_budget"].values())),
+        "alarms": int(n_al),
+        "alarms_per_hour": float(n_al / max(total_hours, 1e-9)),
+        "events_detected": int(len(det)),
+        "episode_recall": float(len(det) / max(len(events), 1)),
+        "macro_episode_recall": float(np.mean(list(per_rec.values()))) if per_rec else None,
+        "alarm_precision": float(len(det) / max(n_al, 1)),
+        "false_alarms": int(sw["n_fa"]),
+        "false_alarms_per_hour": float(sw["n_fa"] / max(total_hours, 1e-9)),
+        "macro_false_alarms_per_hour": float(np.mean(list(per_fa.values()))),
+        "hits_with_zero_lead_excluded": int(sw["n_zero_lead"]),
+        "median_lead_ms": float(np.median(sw["leads"])) if sw["leads"] else None,
+        "max_lead_ms": float(np.max(sw["leads"])) if sw["leads"] else None,
+        "per_participant_recall": {k: float(v) for k, v in sorted(per_rec.items())},
+        "per_participant_false_alarms_per_hour": {k: float(v) for k, v in sorted(per_fa.items())},
+    }
+    if extra:
+        out.update(extra)
+    return out
+
+
+def _budget_frac(pid, hours, budget):
+    n_win = pd.Series(np.asarray(pid)).value_counts().to_dict()
+    return {p: min(0.5, budget * hours[p] / max(n_win.get(p, 0), 1)) for p in hours}
+
+
+def causal_online_alarms(pid, sess, tau, score, events, hours, budget, control=True,
+                         cooldown=COOLDOWN_MS, horizon=HORIZON_MS,
+                         warmup=WARMUP_WINDOWS, strict_lead=True):
+    """Deployment view 1: per-participant running quantile of PAST scores.
+
+    At time t the threshold is the (1 - f) empirical quantile of the participant's
+    own previously seen scores, with f set so that the expected alarm count equals
+    budget x monitored hours.  No label, no future score and no other participant
+    enters the decision.
+
+    With `control=True` a proportional controller corrects the level using only
+    alarms already placed: if fewer alarms have been raised than the elapsed time
+    allowed, the level is raised, otherwise lowered.  Without it, a bursty arm
+    realises far fewer alarms than its budget and the comparison against a
+    well-behaved arm becomes an artefact of burstiness rather than of skill.
+    """
+    frac = _budget_frac(pid, hours, budget)
+    hist: dict[str, list] = {}
+    seen: dict[str, int] = {}
+    t0: dict[str, float] = {}
+
+    def decide(p, t, v, used):
+        h = hist.setdefault(p, [])
+        t0.setdefault(p, t)
+        fire = False
+        if len(h) >= warmup:
+            thr = float(np.percentile(h, 100.0 * (1.0 - frac[p])))
+            fire = v >= thr
+        h.append(v)
+        seen[p] = seen.get(p, 0) + 1
+        if control and seen[p] % CONTROLLER_PERIOD == 0:
+            target = budget * (t - t0[p]) / 3.6e6
+            ratio = (used.get(p, 0) + 0.5) / (target + 0.5)
+            frac[p] = float(np.clip(frac[p] / max(ratio, 0.2) ** 0.7, 1e-5, 0.5))
+        return fire
+
+    sw = _sweep(pid, sess, tau, score, events, hours, budget, decide,
+                cooldown=cooldown, horizon=horizon, strict_lead=strict_lead)
+    label = ("online_runq + proportional_controller" if control else "online_runq")
+    return _report_sweep(sw, events, hours, budget,
+                         extra={"policy": label,
+                                "controller": bool(control),
+                                "lead_rule": "strictly positive" if strict_lead
+                                             else "zero lead included",
+                                "recall_definition": ("strictly positive lead only" if strict_lead
+                                                      else "onset detected anywhere in "
+                                                           "[t, t + 10 s], zero lead included")})
+
+
+def cross_threshold_alarms(pid, sess, tau, score, events, hours, budget,
+                           fold_of_participant, train_pool_scores,
+                           cooldown=COOLDOWN_MS, horizon=HORIZON_MS,
+                           warmup=WARMUP_WINDOWS, strict_lead=False):
+    """Deployment view 2: the alarm cutoff is calibrated on TRAINING folds only.
+
+    For each fold the cutoff is the (1 - f) quantile of that fold's TRAINING
+    participants' pooled out-of-fold scores, with f set from the training
+    participants' monitored hours.  Held-out participants then alarm
+    chronologically against that fixed cutoff.  Stricter than view 1 because the
+    evaluation participants contribute nothing to the threshold, and looser in
+    one respect worth stating: the cutoff is pooled across participants, so it
+    ignores between-participant differences in score level.
+    """
+    cut_by_fold = {}
+    for f, tr_scores in train_pool_scores.items():
+        trp = [p for p, pf in fold_of_participant.items() if pf != f]
+        trh = {p: hours[p] for p in trp if p in hours}
+        if not trh or len(tr_scores) == 0:
+            continue
+        frac_f = min(0.5, budget * sum(trh.values()) / max(len(tr_scores), 1))
+        cut_by_fold[f] = float(np.quantile(np.asarray(tr_scores, dtype=float),
+                                           1.0 - frac_f))
+
+    hist: dict[str, list] = {}
+
+    def decide(p, t, v, used):
+        h = hist.setdefault(p, [])
+        fire = False
+        if len(h) >= warmup and fold_of_participant.get(p) in cut_by_fold:
+            fire = v >= cut_by_fold[fold_of_participant[p]]
+        h.append(v)
+        return fire
+
+    sw = _sweep(pid, sess, tau, score, events, hours, budget, decide,
+                cooldown=cooldown, horizon=horizon, strict_lead=strict_lead)
+    return _report_sweep(sw, events, hours, budget,
+                         extra={"policy": "online_crossthreshold",
+                                "controller": False,
+                                "lead_rule": "strictly positive" if strict_lead
+                                             else "zero lead included",
+                                "cutoff_by_fold": {str(k): float(v) for k, v in cut_by_fold.items()},
+                                "recall_definition":
+                                    "onset detected anywhere in [t, t + 10 s], zero lead included"})
