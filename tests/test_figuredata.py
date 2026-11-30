@@ -166,28 +166,38 @@ class TestConfidencePanels(unittest.TestCase):
 
 class TestWorkbookWriting(unittest.TestCase):
     def test_index_reports_real_rows_and_provenance(self):
-        status = {"02_Fig2a": "PASS", "01_Fig1": "NOT_APPLICABLE"}
-        sheets = {"02_Fig2a": pd.DataFrame({"cohort": ["DEV"], "source_file": ["x.csv"]})}
+        status = {"05_Fig3a": "PASS", "01_Fig1": "NOT_APPLICABLE"}
+        sheets = {"05_Fig3a": pd.DataFrame({"cohort": ["DEV"], "source_file": ["x.csv"]})}
         idx = fd.index_table(status, sheets)
         self.assertEqual(len(idx), len(fd.FIGURE_PLAN))
-        row = idx[idx.sheet_name == "02_Fig2a"].iloc[0]
+        row = idx[idx.sheet_name == "05_Fig3a"].iloc[0]
         self.assertEqual(int(row.n_data_rows), 1)
         self.assertEqual(row.source_file, "x.csv")
         self.assertEqual(row.verification_status, "PASS")
         self.assertEqual(idx[idx.sheet_name == "01_Fig1"].iloc[0].verification_status,
                          "NOT_APPLICABLE")
 
+    def test_sheet_names_follow_the_published_figures(self):
+        panels = [row[1] for row in fd.FIGURE_PLAN]
+        names = [row[0] for row in fd.FIGURE_PLAN]
+        self.assertEqual(panels[0], "Fig.1")
+        self.assertEqual(panels[-1], "Fig.S2c")
+        self.assertEqual(len(set(names)), 18)
+        self.assertEqual(len(set(fd.LEGACY_FIGURE_SHEETS.values())), 18)
+        for name in names:
+            self.assertIn(name, fd.LEGACY_FIGURE_SHEETS)
+
     def test_missing_values_are_written_blank_not_zero(self):
         import openpyxl
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "wb.xlsx"
-            sheets = {"_status": {"02_Fig2a": "PASS"},
-                      "02_Fig2a": pd.DataFrame({"cohort": ["DEV", "Confirm"],
+            sheets = {"_status": {"05_Fig3a": "PASS"},
+                      "05_Fig3a": pd.DataFrame({"cohort": ["DEV", "Confirm"],
                                                 "value": [0.5, np.nan]})}
             fd.write_workbook(path, sheets)
             wb = openpyxl.load_workbook(path, data_only=True)
-            self.assertEqual(wb.sheetnames, ["00_INDEX", "02_Fig2a"])
-            ws = wb["02_Fig2a"]
+            self.assertEqual(wb.sheetnames, ["00_INDEX", "05_Fig3a"])
+            ws = wb["05_Fig3a"]
             self.assertEqual(ws.cell(row=2, column=2).value, 0.5)
             self.assertIsNone(ws.cell(row=3, column=2).value)
 

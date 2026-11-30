@@ -73,6 +73,9 @@ PASS_RES_LO_S = (-578.8, 109.1)
 PASS_RES_HI_S = (-509.4, 130.9)
 
 WINDOW_MS = 8000
+# The E1 interval is a separate frozen procedure with its own seed and budget.
+E1_BOOT_REPS = 8000
+E1_BOOT_SEED = 20261104
 STRIDE_MS = 2000
 ERROR_THRESHOLD_BPM = 10.0
 ALPHA = 0.05          # one-sided, pre-registered; used by the bootstrap tests
@@ -392,7 +395,8 @@ def unit_weighted_eta2(df: pd.DataFrame) -> dict:
                     "(p = 0.6064)"}
 
 
-def cluster_bootstrap(df: pd.DataFrame, n_boot: int = 8000, seed: int = 20261104) -> dict:
+def cluster_bootstrap(df: pd.DataFrame, n_boot: int = E1_BOOT_REPS,
+                      seed: int = E1_BOOT_SEED) -> dict:
     """Participant-level cluster bootstrap: the participant is the resampling unit."""
     rng = np.random.default_rng(seed)
     parts = sorted(set(df["participant"]))

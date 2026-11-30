@@ -40,8 +40,8 @@ def build_config() -> dict:
             "alpha_one_sided": measure.ALPHA,
             "resampling_unit": "participant",
             "bootstrap": "percentile, participant-clustered",
-            "default_n_boot": 8000,
-            "seed": 20261104,
+            "default_n_boot": measure.E1_BOOT_REPS,
+            "seed": measure.E1_BOOT_SEED,
             "familywise_correction": "studentized max-T (Westfall-Young)",
         },
         "activity_groups": measure.ACTIVITY_GROUPS,
@@ -121,9 +121,9 @@ def build_config() -> dict:
             "auroc": "tie-corrected Mann-Whitney, pooled over rows",
             "auprc": "average precision, reported per participant and as a subject-macro mean",
             "paired_test": "two-sided Wilcoxon signed-rank on one difference per participant",
-            "auroc_bootstrap_reps": 2000,   # default of stats.cluster_bootstrap_auroc
+            "auroc_bootstrap_reps": stats.AUROC_BOOT_REPS,
             "paired_bootstrap_reps": stats.DEFAULT_BOOT,
-            "auroc_bootstrap_seed": stats.DEFAULT_SEED,
+            "auroc_bootstrap_seed": stats.AUROC_BOOT_SEED,
             "undefined_resamples": "recorded as 0.5, not dropped",
         },
         "figure_data": {

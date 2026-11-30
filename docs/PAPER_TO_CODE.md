@@ -1,154 +1,220 @@
-# From the manuscript to the code
+# Manuscript → code → evidence
 
-This file maps every equation, algorithm, reported quantity and figure panel in
-the manuscript onto the code that produces it, and onto the artefact that proves
-it. It exists because a reproduction package is only useful if a reader can go
-from a sentence in the paper to one function and one number.
+This is the scientific audit trail. Every equation, reported quantity, arm and
+figure panel in the manuscript is mapped to the function that produces it and to
+the artefact that can be checked. It is deliberately separate from `README.md`
+(how to use the package) and `REPRODUCE.md` (what to run).
 
-Three conventions:
-
-- **Definition** means the rule the manuscript states.
-- **Implementation** means the function that applies that rule.
-- **Evidence** means a committed artefact. Where an artefact depends on
-  per-window prediction records, it is named but not redistributed; see
-  `docs/UNAVAILABLE.md`.
-- Where the implementation and the manuscript text disagree, the disagreement is
-  listed in the last section rather than smoothed over.
-
-Constants quoted below are the frozen ones: 8 s window, 2 s stride, 10 bpm error
-threshold, at least 4 usable samples, lead 10 s, cooldown 10 s, seed 20261103 for
-the pilot and 20261104 for the resampling.
+Conventions: **definition** is the rule the manuscript states; **implementation**
+is the function applying it; **evidence** is a committed aggregate artefact.
+Where a manuscript sentence and the code disagree, the disagreement is listed in
+section 8 rather than smoothed over. The frozen constants are: 8 s window, 2 s
+stride, 10 bpm error threshold, at least 4 usable samples, 10 s lead and
+cooldown, pilot seed 20261103, resampling seed 20261104.
 
 ---
 
-## 1. Measurement layer
+## 1. The statistical populations are different; do not mix them
 
-| Manuscript item | Definition | Implementation | Evidence |
-| --- | --- | --- | --- |
-| Three-state label | `correct` if the device reports and \|watch − reference\| ≤ 10 bpm; `wrong` if it reports and the error exceeds 10 bpm; `insufficient` if the reference is valid but the window holds fewer than 4 usable watch samples | `hrguard.windows.label_windows`, constants in `configs/protocol.json → windowing` | `outputs/evidence/pivot/endpoint_audit_windows.csv` |
-| Reference-valid window | window with a Polar H10 value available, so the three states are defined | `hrguard.endpoint.attach_reference` | same file, column `y_unreliable` |
-| Clock rule | the offset is chosen by channel overlap only, never by heart-rate values | `hrguard.raw.select_offset` (`selection_uses_hr_values: false`) | `outputs/evidence/raw_audit_dev.json → subjects[*].time_alignment` |
-| Cohort split | 18 development / 6 held-out by `sha256(seed + participant_id)`, first six held out | `hrguard.core.split` | `configs/protocol.json → split`; reproduces P08, P13, P17, P19, P20, P23 |
-| E1, wrong-output share | `n_wrong / (n_wrong + n_refused)` over reference-valid windows | `hrguard.measure` (frozen estimand) | DEV 726/3,449 = 0.210496; held-out 147/1,213 = 0.121187 |
-| E1 interval | participant-cluster percentile bootstrap, 8,000 reps | `hrguard.measure` → cluster bootstrap | DEV [0.720973, 0.859406] insufficient share ⇒ wrong share [0.140594, 0.279027]; held-out [0.049289, 0.210483] |
-| Subject-equal variant | mean of per-participant shares, so a long session cannot outvote a short one | `hrguard.measure` | 0.1905505978 |
-| Variance decomposition | η² for participant, intensity group, and their interaction | `hrguard.measure` | 0.4327 / 0.1283 / 0.4390 |
-
-## 2. Prediction layer (five arms)
-
-| Manuscript item | Definition | Implementation | Evidence |
-| --- | --- | --- | --- |
-| Pair geometry | history window H = [s, s+8 s), target T = [s+10 s, s+18 s); one row per pair on the 2 s grid | `hrguard.arms.build_pairs` | `outputs/evidence/pivot/crossfit.json → data.pairs_all` |
-| Onset population | pairs whose history window was itself reliable; failures already running before observability are excluded from the recall denominator | `hrguard.arms.onset_episodes` | 20,171 rows, 141 episodes, 16 participants |
-| B0 persistence | constant score, the chance reference | `hrguard.arms.cross_fit` (`score_B0_persistence`) | AUROC 0.5000 by construction |
-| B1 best rule | four candidate single-feature rules, the rule chosen on the **training rows of each fold** | `hrguard.arms.rule_scores` + fold loop in `cross_fit` | AUROC 0.6118; chosen rule per fold in `crossfit.json → b1_rules` |
-| B2 acceleration + motion | `acc_motion` alone | `cross_fit` | AUROC 0.8234 |
-| M1 = HR state + ACC | 5 features: valid-HR fraction, HR age, vendor HR std, vendor HR delta, acc motion | `arms.M1_COLS`, `arms.make_pipeline` | AUROC 0.8305 |
-| M2 = M1 + PPG | 10 features, adding PPG concentration, entropy, peak presence, PPG–HR disagreement, ACC–PPG overlap | `arms.M2_COLS` | AUROC 0.8822 |
-| R random | seeded permutation of the rows, the floor a real model must clear | `cross_fit` (`R_random`) | AUROC 0.5064 |
-| Fixed learner | median imputation → standardisation → logistic regression, C = 1.0, balanced class weight, `max_iter` 2000, seed 20261103, no search | `arms.make_pipeline`; `tests/test_arms.py` asserts no search object exists | `crossfit.json → learner` |
-| Cross-fitting | participant-grouped 5-fold; fit on `folds != fi`, score on `folds == fi` | `arms.cross_fit`, invariants asserted in code | `crossfit.json → folds`: no participant on both sides, ≤ 4 scored per fold, every row scored once |
-| Out-of-fold table | one row per pair with all six arm scores, the fold and the episode id | `arms.cross_fit → oof`; written by `scripts/13_cross_fit.py` | not redistributed (participant-level), see `docs/UNAVAILABLE.md` |
-
-The inverted-fold defect and its fix are documented in
-`docs/PROTOCOL_NOTES.md`; the audit that found it is archived as
-`legacy/original_dev/audit_inverted_groupkfold.py`.
-
-## 3. Deployment layer (online alerting)
-
-Three views, deliberately not interchangeable. Each states its own lead rule and
-its own denominator in the output record, so a number cannot be quoted without
-the rule that produced it.
-
-| Manuscript item | Definition | Implementation | Evidence |
-| --- | --- | --- | --- |
-| Offline order | greedy placement over the whole score order, global budget; the ceiling a causal policy is compared against | `hrguard.online.greedy_alarms` | `online.json → policies` (offline reference), Fig. 10b |
-| Controlled causal view | per-participant running quantile of **past** scores plus a proportional controller that corrects the level from alarms already placed; strictly positive lead required | `online.causal_online_alarms(control=True, strict_lead=True)` | `online.json → policies.controlled`; recall@40 = 0.2908 |
-| Uncontrolled causal view | same running quantile without the controller; zero-lead detections are counted | `causal_online_alarms(control=False, strict_lead=False)` | `online.json → policies.uncontrolled` |
-| Cross-threshold view | cutoff calibrated on the **training folds'** pooled out-of-fold scores only; zero-lead detections counted; also requires 100 warm-up windows | `online.cross_threshold_alarms` | `online.json → policies.crossthreshold`; `cutoff_by_fold` recorded per fold |
-| Budget | alarms per participant-hour ∈ {5, 10, 20, 40} | `arms.BUDGETS_PER_HOUR` | `online.json → budget_target_alarms` |
-| Recall denominator | onset episodes, not positive windows; the code raises if handed a positive-window frame | guard in `greedy_alarms` | `online.json → denominator_kind` |
-| Monitored hours | sum over participants of (session span + one window) / 3.6e6 | `arms.participant_hours` | `online.json → monitored_hours` = 14.38 |
-
-## 4. Statistical layer
-
-| Manuscript item | Definition | Implementation | Evidence |
-| --- | --- | --- | --- |
-| AUROC | tie-corrected Mann–Whitney, pooled over rows | `hrguard.stats.auroc` | `crossfit.json → arms[*].auroc` |
-| AUROC interval | participant-cluster bootstrap, 2,000 reps, seed 20261104; undefined resamples recorded as 0.5 so the interval keeps nominal coverage | `stats.cluster_bootstrap_auroc` | `crossfit.json → arms[*].ci` |
-| AUPRC | average precision, reported per participant and as a subject-macro mean | `stats.average_precision`, `stats.subject_macro_auprc` | `crossfit.json → arms[*].auprc` |
-| Paired comparison | one difference per participant, percentile interval on the mean, Wilcoxon signed-rank, plus the share of total gain carried by the best one and three participants | `stats.paired_bootstrap` | `online.json → paired`, Fig. S1 |
-| Re-sampling unit | participant everywhere; the unit is stated in the output of every interval | `stats.*`, `online.participant_cluster_bootstrap` | `configs/protocol.json → statistics.resampling_unit` |
-
-## 5. Figure-by-figure map
-
-Sheet names refer to the 18-panel workbook produced by
-`scripts/15_build_figure_data.py`. Row counts are from the current build.
-
-| Panel | What it plots | Function | Rows |
-| --- | --- | --- | --- |
-| Fig. 1 | study design and evaluation framework | none — schematic, recorded as `NOT_APPLICABLE` | 1 |
-| Fig. 2a | unreliable windows split into wrong / no output, both cohorts | `figuredata.cohort_counts` | 4 |
-| Fig. 2b | insufficient share among failures with 95% CI, 50% reference line | `figuredata.confidence` | 2 |
-| Fig. 3 | per-participant failure composition | `figuredata.participants` | 21 |
-| Fig. 4a | one wrong-value episode, four signal tracks | `figuredata.trace_panel(..., "wrong")` → participant P16 | 1,374 |
-| Fig. 4b | one no-output episode, gaps preserved | `figuredata.trace_panel(..., "insufficient")` → P02 | 1,798 |
-| Fig. 5 | duration survival curves of the two failure classes | `figuredata.ccdf` | 57 |
-| Fig. 6 | availability against conditional accuracy per participant | `figuredata.availability` | 16 |
-| Fig. 7 | conditional accuracy against full correct coverage (dumbbell, up to 23.2 pp) | `figuredata.coverage_gap` | 16 |
-| Fig. 8a | three-state composition per activity, ordered by unreliable share | `figuredata.activity_states` | 60 |
-| Fig. 8b | how a failure presents itself per activity | `figuredata.activity_failures` | 20 |
-| Fig. 9 | population composition over the common denominator | `figuredata.population` | 6 |
-| Fig. 10a | AUROC ladder of the six arms | `figuredata.auroc_ladder` | 6 |
-| Fig. 10b | recall against alarm budget, controlled view | `figuredata.recall_curve` | 20 |
-| Fig. S1 | per-participant gain of M2 over B2 at 20 alarms/h (range −14.3 to +33.3 pp) | `figuredata.subject_gains` | 16 |
-| Fig. S2 | budget audit, controlled view | `figuredata.budget_audit("controlled")` | 20 |
-| Fig. S3 | budget audit, uncontrolled view | `budget_audit("uncontrolled")` | 20 |
-| Fig. S4 | budget audit, cross-threshold view | `budget_audit("crossthreshold")` | 20 |
-
-Two panels require raw recordings and are therefore skipped, with the status
-`NOT_PRODUCED_MISSING_INPUT`, when the builder is run without `--raw`: Fig. 4a
-and Fig. 4b. No panel is ever filled with a placeholder.
-
-## 6. Narrative claims and their numbers
-
-| Claim in the text | Number | Where it comes from |
+| Population | n | Used for |
 | --- | --- | --- |
-| Most unreliable windows carry no output at all | 87.9% held-out, 79.0% development | Fig. 2a / Fig. 2b |
-| The wrong-output share is stable across cohorts | 0.1212 vs 0.2105, overlapping intervals | E1 for both cohorts |
-| Accuracy over delivered values flatters the device | up to 23.2 pp for one participant | Fig. 7 |
-| Motion separates the arms | B2 0.8234 against B1 0.6118 | Fig. 10a |
-| PPG adds discrimination beyond HR state and motion | M2 0.8822 against M1 0.8305 | Fig. 10a |
-| Better ranking does not automatically buy earlier alarms | at 40 alarms/h B2 0.2908 against M2 0.2624 | Fig. 10b |
-| Gains are concentrated, not uniform | 5 of 16 participants lose recall under M2 | Fig. S1 |
-| The budget is a real constraint, not a suggestion | realised rate within a few percent of nominal in all three views | Fig. S2–S4 |
+| Assigned development participants | 18 | frozen hash split |
+| Evaluable development participants | 16 | P01 and P07 fail the source audit (missing required files) |
+| Reference-valid development windows | 24,924 | 21,475 correct / 726 wrong / 2,723 no output |
+| Unreliable development windows | 3,449 | E1 = 726 / 3,449 = 0.210496 |
+| Reference-valid held-out windows | 7,713 | 6,500 correct / 147 wrong / 1,066 no output |
+| Unreliable held-out windows | 1,213 | E1 = 147 / 1,213 = 0.121187 |
+| All (H, T) pairs on the 2 s grid | 23,324 | geometry before onset restriction |
+| Onset population rows | 20,171 | AUROC and AUPRC; history window was reliable |
+| Positive target windows in that population | 617 | prevalence 0.0306, not the recall denominator |
+| Unreliable runs in pair space | 185 | intermediate grouping, not quoted in the paper |
+| Onset episodes | 141 | **recall denominator**; first target window observable |
+| Episode-duration classes | 195 no-output / 135 wrong | Fig.2c only; classified separately, not the 141 |
 
-## 7. Known disagreements between text and code
+The 20,171 rows are therefore a subset of the 23,324 pairs, and the 141 episodes
+are a further reduction to deduplicated onset events. Reporting recall over the
+617 positive windows would change the question and inflate the denominator.
 
-Recorded here rather than resolved silently.
+Evidence: `evidence/V1_7_CONFIRMATION_RESULT.json`,
+`evidence/v1_6/v1_6_confirmation_ledger.json`, and the stage-13 summary written
+to `outputs/evidence/pivot/crossfit.json`
+(`data.pairs_all`, `data.onset_population_rows`, `data.onset_positive_windows`,
+`data.onset_episodes`).
 
-1. **Fig. S1 caption range.** The caption states a lower bound of −5.9 pp; the
-   frozen data give −14.3 pp (P11: B2 = 14.3%, M2 = 0.0%). The panel and this
-   package use the data. The caption needs correcting.
-2. **Monitored hours.** The historical records store per-participant hours rounded
-   to four decimals, summing to 14.3802; the current implementation sums the
-   window grid exactly, giving 14.38. Alarms and detected episodes are identical
-   in both; only per-hour rates move, by at most 5.4e-4 relative, far below the
-   precision any panel is drawn at.
-3. **Percent arithmetic.** A few columns differ in the last bit
-   (≈1.4e-14) because the historical export sometimes computed `100·k/n` and
-   sometimes `100·(k/n)`. The current code reproduces each column's original form
-   so that the comparison against the frozen workbook is exact in 16 of 18
-   panels; the remaining two are the hours case above.
-4. **Online policy naming.** The historical records label the three views
-   `pilot_v2_cvfix`, `pilot_v3` and `pilot_v3`; the current records use
-   `online_runq + proportional_controller`, `online_runq` and
-   `online_crossthreshold`. Same three policies, unambiguous names.
+## 2. Measurement layer
 
-## 8. Where to look next
+| Manuscript item | Definition | Implementation | Evidence |
+| --- | --- | --- | --- |
+| Three-state label | `correct` when reported and \|watch − reference\| ≤ 10 bpm; `wrong` when the strict difference exceeds 10 bpm; `no output` when the reference is valid but fewer than 4 watch samples are usable | `hrguard.endpoint.build_universe`, constants in `configs/protocol.json → windowing` | `endpoint_audit_windows.csv` |
+| Clock rule | chosen from channel overlap only; heart-rate values never enter the choice | `hrguard.raw.select_offset` (`selection_uses_hr_values: false`) | raw audit JSON → `subjects[*].time_alignment` |
+| Cohort split | `sha256(seed + participant_id)`, first six held out | `hrguard.core.split` | `configs/protocol.json → split` → P08, P13, P17, P19, P20, P23 |
+| E1 | `n_wrong / (n_wrong + n_no_output)` | `hrguard.measure` | 0.210496 DEV; 0.121187 held-out |
+| E1 interval | participant-cluster percentile bootstrap, 8,000 reps, seed 20261104 | `hrguard.measure.cluster_bootstrap` | DEV wrong share [0.140594, 0.279027]; held-out [0.049289, 0.210483] |
+| Subject-equal E1b | unweighted mean of participant shares | `hrguard.measure` | 0.1905505978 DEV; 0.1160 held-out |
+| Variance decomposition | η² for participant, intensity group and interaction | `hrguard.measure` | 0.4327 / 0.1283 / 0.4390 |
 
-- `docs/PROTOCOL_NOTES.md` — the inverted-fold defect, the lead rules, and the
-  three online views explained side by side.
-- `docs/UNAVAILABLE.md` — what cannot be redistributed or reproduced, and why.
-- `legacy/original_dev/` — the scripts that produced the frozen records, with
-  SHA256 digests.
+## 3. Prediction layer: five arms and the random reference
+
+| Manuscript item | Definition | Implementation | Evidence |
+| --- | --- | --- | --- |
+| Pair geometry | H = [s, s+8 s), T = [s+10 s, s+18 s) | `hrguard.arms.build_pairs` | stage-13 `data.pairs_all` |
+| Onset restriction | only runs whose first window had a reliable history | `hrguard.arms.onset_episodes` | `data.onset_episodes` = 141 |
+| B0 persistence | constant chance score | `cross_fit` | AUROC 0.5000 by construction |
+| B1 best rule | one of four single-feature rules picked on the **training rows of each fold** | `arms.rule_scores` + fold loop | 0.6118 [0.574, 0.649]; choices in `b1_rules` |
+| B2 motion | `acc_motion` alone | `cross_fit` | 0.8234 [0.790, 0.863] |
+| M1 HR + ACC | five features: valid-HR fraction, HR age, vendor HR std, vendor HR delta, acc motion | `arms.M1_COLS`, `arms.make_pipeline` | 0.8305 [0.794, 0.868] |
+| M2 = M1 + PPG | ten features: adds PPG concentration, entropy, peak presence, PPG–HR disagreement, ACC–PPG overlap | `arms.M2_COLS` | 0.8822 [0.849, 0.915] |
+| R random | seeded permutation of rows | `cross_fit` | 0.5064 [0.476, 0.530] |
+| Fixed learner | median imputation → scaling → logistic regression, C = 1, balanced weights, max_iter 2000, seed 20261103, no search | `arms.make_pipeline` | stage-13 `learner`; test asserts no search object |
+| Cross-fitting | 5 participant-grouped folds; fit on `folds != fi`, score `folds == fi` | `arms.cross_fit` | fold members disjoint, ≤4 scored per fold, one score per row |
+| Out-of-fold table | one row per onset pair, six arm scores | `scripts/13_cross_fit.py` | not redistributed; see section 10 |
+
+The inverted-fold defect of v0.6 is documented in section 9; the audit that
+found it is archived in `legacy/original_dev/audit_inverted_groupkfold.py`.
+
+## 4. Deployment layer: three views, four budgets
+
+| View | Threshold source | Lead rule | Controller | Implementation |
+| --- | --- | --- | --- | --- |
+| Offline greedy | whole score order | strictly positive | none | `online.greedy_alarms` |
+| Controlled (primary) | each participant's past scores | strictly positive | proportional | `online.causal_online_alarms(control=True)` |
+| Uncontrolled | each participant's past scores | zero lead counted | none | `online.causal_online_alarms(control=False)` |
+| Cross-threshold | training-fold scores only | zero lead counted | none | `online.cross_threshold_alarms` |
+
+Budgets are 5, 10, 20 and 40 alarms per participant-hour. Recall is over the
+141 onset episodes in every record; `denominator_kind` and `n_onset_episodes`
+are written into each record. Controlled recall at 40/h is 0.2908 for the best
+arm, and at most 0.078 at 5/h. Historical agreement is recorded in
+`evidence/online_policy_crosscheck.json`: 460 stored-record comparisons over
+all 5 arms × 4 budgets × 3 views, plus 60 direct calls to the ancestor
+functions. All direct comparisons are `0.00e+00`; only the controlled policy's
+per-hour rates differ from the stored record by at most 5.4e-4 (section 8, item 2).
+
+## 5. Statistical layer
+
+| Manuscript item | Definition | Implementation |
+| --- | --- | --- |
+| AUROC | tie-corrected Mann–Whitney, pooled over onset rows | `hrguard.stats.auroc` |
+| AUROC interval | participant-cluster bootstrap, 2,000 reps, seed 20261104; undefined resamples scored 0.5, not dropped | `stats.cluster_bootstrap_auroc` |
+| AUPRC | average precision, per participant and subject-macro mean | `stats.average_precision`, `stats.subject_macro_auprc` |
+| Paired comparison | one difference per participant, percentile interval, Wilcoxon signed-rank, top-1/top-3 share of total gain | `stats.paired_bootstrap` |
+| Resampling unit | participant everywhere | `configs/protocol.json → statistics.resampling_unit` |
+
+## 6. Figure-by-figure map
+
+Sheet names follow the **published** figure numbers. The frozen audit export
+used an older working numbering; `legacy_sheet_name` in `00_INDEX` preserves the
+one-to-one alias so the old export can still be compared. Row counts are from
+the current build.
+
+| Published panel | Sheet | Legacy sheet | Content | Function | Rows |
+| --- | --- | --- | --- | --- | --- |
+| Fig.1 | `01_Fig1` | `01_Fig1` | study framework, schematic | none, `NOT_APPLICABLE` | 1 |
+| Fig.2a | `02_Fig2a` | `05_Fig4a` | wrong-output trace | `trace_panel(..., "wrong")` → P16 | 1,374 |
+| Fig.2b | `03_Fig2b` | `06_Fig4b` | no-output trace | `trace_panel(..., "refused")` → P02 | 1,798 |
+| Fig.2c | `04_Fig2c` | `07_Fig5` | failure-duration CCDF | `ccdf` | 57 |
+| Fig.3a | `05_Fig3a` | `02_Fig2a` | unreliable composition, both cohorts | `cohort_counts` | 4 |
+| Fig.3b | `06_Fig3b` | `03_Fig2b` | no-output share with CI | `confidence` | 2 |
+| Fig.3c | `07_Fig3c` | `04_Fig3` | participant-level shares | `participants` | 21 |
+| Fig.4a | `08_Fig4a` | `10_Fig8a` | three states by activity | `activity_states` | 60 |
+| Fig.4b | `09_Fig4b` | `11_Fig8b` | failure mode by activity | `activity_failures` | 20 |
+| Fig.5a | `10_Fig5a` | `12_Fig9` | population composition | `population` | 6 |
+| Fig.5b | `11_Fig5b` | `08_Fig6` | availability vs conditional accuracy | `availability` | 16 |
+| Fig.5c | `12_Fig5c` | `09_Fig7` | accuracy vs full correct coverage | `coverage_gap` | 16 |
+| Fig.6a | `13_Fig6a` | `13_Fig10a` | AUROC ladder | `auroc_ladder` | 6 |
+| Fig.6b | `14_Fig6b` | `14_Fig10b` | recall vs budget | `recall_curve` | 20 |
+| Fig.S1 | `15_FigS1` | `15_FigS1` | per-participant gain at 20/h | `subject_gains` | 16 |
+| Fig.S2a | `16_FigS2a` | `16_FigS2` | budget audit, controlled | `budget_audit("controlled")` | 20 |
+| Fig.S2b | `17_FigS2b` | `17_FigS3` | budget audit, uncontrolled | `budget_audit("uncontrolled")` | 20 |
+| Fig.S2c | `18_FigS2c` | `18_FigS4` | budget audit, cross-threshold | `budget_audit("crossthreshold")` | 20 |
+
+Fig.2a and Fig.2b need the raw recordings; without `--raw` they are reported as
+`NOT_PRODUCED_MISSING_INPUT`, never filled with placeholders. The two figures
+that are actually SI panels are Fig.S1 and Fig.S2 in the latest manuscript;
+older asset names (`FigS2` as "图S3") are not used here.
+
+## 7. Claims and their numbers
+
+| Claim | Number | Panel |
+| --- | --- | --- |
+| Absence dominates failure | 79.0% DEV, 87.9% held-out | Fig.3a, Fig.3b |
+| Wrong share is below the 0.5 benchmark in both cohorts | 0.2105 and 0.1212 | Fig.3b, Table 2 |
+| Accuracy over delivered values overstates coverage | up to 23.2 pp gap | Fig.5c |
+| Motion separates the arms | B2 0.823 vs B1 0.612 | Fig.6a |
+| PPG adds discrimination | M2 0.882 vs M1 0.830 | Fig.6a |
+| Better ranking does not buy earlier alarms | at 40/h B2 0.2908 vs M2 0.2624 | Fig.6b |
+| Gains are concentrated, not uniform | 5 of 16 participants lose under M2 | Fig.S1 |
+| The controller, not the model, makes the budget real | deviation 8.2% / 54.3% / 80.5% | Fig.S2a–c |
+
+## 8. Known disagreements and resolved issues
+
+1. **Fig.S1 caption.** The manuscript says the gain range is −5.9 to +33.3 pp.
+   The frozen data and the plotted panel give **−14.3** to +33.3 pp (P11:
+   B2 = 14.3%, M2 = 0.0%). The caption needs correcting; no data were changed.
+2. **Monitored hours.** Exact window-grid sum = 14.38 h; the frozen record
+   stored per-participant hours rounded to 4 decimals, summing to 14.3802 h.
+   Alarms, detections and recalls are identical; only per-hour rates move by
+   ≤5.4e-4. The exact value is kept and the frozen record is untouched.
+3. **Figure numbering.** The latest manuscript uses Fig.1–Fig.6 and
+   Fig.S1–Fig.S2. Earlier working names (`Fig10a`, `FigS3`, `Fig8b`, …) appear
+   in the legacy export and in the frozen asset files, not in this interface.
+4. **Fig.6a (formerly Fig.10a) model ↔ AUROC mapping.** Checked against both
+   the frozen export and the actual published PNG: B0 0.500, B1 0.612,
+   B2 0.823, M1 0.830, M2 0.882, random 0.506. The correspondence is correct
+   in the latest figure; the earlier number should no longer be cited.
+5. **Percentage arithmetic.** A few columns differ in the last bit (≈1e-14)
+   because the historical export alternated `100·k/n` and `100·(k/n)`. The
+   current code preserves each column's original form so 16 of 18 panels are
+   bit-identical; the other two are the hours case above.
+6. **Online policy names.** Frozen records used `pilot_v2_cvfix` /
+   `pilot_v3`; the current records use the policy names in section 4. The three
+   procedures are the same; the new names state the lead and controller rules.
+
+Nothing in the manuscript was edited. Items 1 and 4 are manuscript matters for
+the authors; items 2, 3, 5 and 6 are documented code-level provenance.
+
+## 9. Protocol traps that have already caused a wrong number
+
+- **Inverted GroupKFold.** v0.6 fitted on `folds == fi` and scored the
+  complement — every score came from a model that had seen that participant.
+  The current code fits on the complement and asserts disjoint participants,
+  ≤4 scored participants per fold and exactly one score per row.
+- **Recall denominator.** Five overlapping 8 s windows are one event, not
+  five. `online.greedy_alarms` rejects repeated event keys, and every record
+  carries `denominator_kind: "onset_episode"`.
+- **Three non-interchangeable views.** A controlled detection needs strictly
+  positive lead; the other two count zero lead. Dropping the controller changes
+  what is being compared, and bookkeeping must include alarms suppressed by
+  the budget and cooldown, otherwise the controller never stops raising its
+  level.
+- **Two selection rules.** The wrong-value trace uses the *episode-mean* error
+  closest to the cohort median (not the first window's error); the activity
+  order uses the pooled unreliable share (not the no-output share alone).
+  Violating either changes the panel while keeping every bar plausible.
+- **Units.** `*_share` is 0–1, `*_pct` is 0–100. Missing values stay empty;
+  a zero would silently enter a denominator it does not belong to.
+
+## 10. What is not distributed, and why
+
+- The licensed GalaxyPPG v1.0.0 recordings (Zenodo record 14635823). Stages
+  01–06 and the two trace panels need them; no test does.
+- The held-out recordings. The confirmation is single-shot and zero-fitting;
+  `scripts/12_verify_result.py` refuses to run without explicit authorisation.
+  The aggregate record and the split rule are committed.
+- The per-window feature table, the out-of-fold table and per-participant
+  recall tables: participant-keyed records of real people's device failures,
+  with re-identification risk. Stages 13–15 run end to end for anyone holding
+  the licensed dataset, but cannot be re-run from this repository alone.
+- The manuscript `.docx` and the rendered figures. Plot *data* are committed;
+  the original typesetting code is not. Fig.1 is a schematic with no series.
+- A held-out result for the prediction or alerting branch: never run by design.
+  Any hyperparameter search: none existed; the learner is fixed.
+
+## 11. Crosscheck evidence
+
+`evidence/online_policy_crosscheck.json` records the all-budget comparison of
+the migrated policies against the frozen ones, with aggregate differences only.
+`scripts/verify_legacy_outputs.py` can regenerate it when the maintainer supplies
+the historical development tree and the out-of-fold table; external users do
+not need those inputs. Everything else under `outputs/` is regenerable and is
+ignored by git on purpose.

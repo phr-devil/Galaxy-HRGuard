@@ -1,0 +1,67 @@
+{
+  "direct_function_comparisons": 60,
+  "direct_function_max_abs_difference": {
+    "controlled": 0.0,
+    "crossthreshold": 0.0,
+    "uncontrolled": 0.0
+  },
+  "frozen_inputs": {
+    "monitored_hours_exact": 14.38,
+    "monitored_hours_frozen": 14.3802,
+    "pilot_v2": "evidence/pilot_v2_cvfix/pivot_pilot_v2_online.json",
+    "pilot_v3": "evidence/pilot_pivot/pilot_v3_verification.json"
+  },
+  "inputs": {
+    "legacy_root": "not distributed; supplied by the maintainer",
+    "oof": "not distributed; supplied by the maintainer"
+  },
+  "note": "Aggregate differences only. The controlled policy's per-hour rates differ from the frozen record because the latter stored participant hours rounded to four decimals (14.3802 h against the exact window-grid sum 14.38 h); counts and recalls are identical.",
+  "populations": {
+    "arms": 5,
+    "budgets_per_hour": [
+      5.0,
+      10.0,
+      20.0,
+      40.0
+    ],
+    "policies": [
+      "controlled",
+      "uncontrolled",
+      "crossthreshold"
+    ]
+  },
+  "state": "CROSSCHECK_OK",
+  "stored_max_abs_difference_by_policy": {
+    "controlled": {
+      "alarm_precision": 0.0,
+      "alarms": 0.0,
+      "episode_recall": 0.0,
+      "events_detected": 0.0,
+      "false_alarms": 0.0,
+      "false_alarms_per_hour": 0.000524210203337816,
+      "macro_episode_recall": 0.0,
+      "macro_false_alarms_per_hour": 0.0005395258593026142
+    },
+    "crossthreshold": {
+      "alarm_precision": 0.0,
+      "alarms": 0.0,
+      "episode_recall": 0.0,
+      "events_detected": 0.0,
+      "false_alarms": 0.0,
+      "false_alarms_per_hour": 0.0,
+      "macro_episode_recall": 0.0,
+      "macro_false_alarms_per_hour": 0.0
+    },
+    "uncontrolled": {
+      "alarm_precision": 0.0,
+      "alarms": 0.0,
+      "episode_recall": 0.0,
+      "events_detected": 0.0,
+      "false_alarms": 0.0,
+      "false_alarms_per_hour": 0.0,
+      "macro_episode_recall": 0.0,
+      "macro_false_alarms_per_hour": 0.0
+    }
+  },
+  "stored_record_comparisons": 460
+}

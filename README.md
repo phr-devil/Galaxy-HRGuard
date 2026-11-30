@@ -1,283 +1,137 @@
 # Galaxy-HRGuard
 
-Reproduction code for a three-state reliability measurement of wrist heart rate
-on a public semi-naturalistic wearable dataset.
+A reproducible study of how a wrist heart-rate device fails: **wrong values**
+and **no value at all** are counted separately, on one common denominator.
 
-The measurement answers a question that accuracy-only reporting cannot answer.
-When a wrist device reports a heart rate, the report can be correct, it can be
-wrong by more than 10 bpm, or the device can decline to report at all. Most
-studies score accuracy over the values that were delivered, which silently
-deletes the third state. This repository implements the alternative: a
-three-state label, a denominator that keeps refused windows in the population,
-and a ratio that states how unreliable windows split between wrong output and
-no output.
+When a wearable reports a heart rate it can be correct, wrong by more than
+10 bpm, or silent. Accuracy computed over delivered values silently drops the
+third case. Galaxy-HRGuard keeps it in the population, estimates how failures
+split between the two modes, and asks whether the wrist signals that separate
+reliable from unreliable windows can also produce useful warnings under a fixed
+alarm budget. The predictive branch is a negative result, not an algorithm
+claim.
 
-The headline quantity is
+## Main results
 
-```
-E1 = n_wrong / (n_wrong + n_no-output)
-```
+| Quantity | Development | Held-out confirmation |
+| --- | --- | --- |
+| Reference-valid 8 s windows | 24,924 | 7,713 |
+| Wrong output | 726 | 147 |
+| No output | 2,723 | 1,066 |
+| Share of failures that are wrong (E1) | 0.2105 | 0.1212 |
+| 95% participant-clustered interval | [0.1406, 0.2790] | [0.0493, 0.2105] |
 
-computed on windows where the device and the reference both had an opportunity
-to report. On the held-out cohort this ratio is **0.1212** (147 of 1,213
-unreliable windows, 95% participant-clustered bootstrap interval
-[0.0493, 0.2105]); the remaining 0.8788 of unreliable windows carry no output at
-all. Reporting accuracy over delivered values therefore describes a different
-population from the one a monitoring claim is about.
+The interval lies below the pre-registered 0.50 benchmark: when the device
+fails, silence is more common than an erroneous value. On 20,171 onset pairs
+from 16 evaluable participants (617 positive windows, 141 onset episodes), the
+offline AUROC ladder is 0.500 persistence, 0.612 rule baseline, 0.823 motion,
+0.830 HR + motion, 0.882 HR + motion + PPG, and 0.506 random. Under the
+primary controlled policy at 40 alarms per participant-hour, the best model
+recalls 29.1% of onset episodes; better offline ranking does not translate into
+a proportional online gain.
 
 ## What is in the repository
 
 | Path | Contents |
 | --- | --- |
-| `src/hrguard/` | The whole analysis as an importable package. **Measurement:** `raw` audits the licensed files and decides the clock rule, `windows` builds 8 s windows with a 2 s stride and assigns the three-state label, `signals` resamples the legal channels, `endpoint` attaches reference values, `features` computes the legal feature table, `measure` computes the frozen estimands with the cluster bootstrap. **Prediction:** `arms` implements the five-arm protocol, the participant-grouped cross-fitting and the out-of-fold table. **Deployment:** `online` implements the three alarm policies. **Statistics:** `stats` implements AUROC, AUPRC, the per-participant bootstrap and the AUROC cluster bootstrap. **Figures:** `figuredata` builds the 18 plot-data panels. **Exploratory:** `composition`, `blocks`, `within`, `outage` implement the analyses reported in Table 3. |
-| `scripts/` | One thin command-line entry point per stage, numbered in execution order. |
-| `tests/` | 94 unit tests. No network, no licensed data: synthetic fixtures only. They cover the label arithmetic, the tie-aware risk-coverage estimator, the subject-macro metrics, the clock rule, the ZIP intake path, the split geometry of the five-arm cross-fitting, the causality and budget accounting of the alarm policies, the resampling unit of the intervals, the episode and missing-value rules of the figure data, and the freshness of the exported protocol. |
-| `configs/` | The frozen protocol constants and the cohort split, generated from the code that implements them. `scripts/gen_configs.py` rebuilds the file and a test fails if it drifts. |
-| `evidence/` | Committed aggregate artefacts of the frozen analysis: the confirmation ledger, the claim freeze, the independent recomputation and the assembled result record. |
-| `docs/` | `PAPER_TO_CODE.md` maps every equation, quantity and panel onto the function and artefact that produce it; `PROTOCOL_NOTES.md` records the four decisions that are easy to get wrong; `UNAVAILABLE.md` states exactly what is missing and why. |
-| `legacy/` | Verbatim copies of the scripts that produced the frozen records, with SHA256 digests. Not imported, not executed; kept so the current implementation can be compared against its ancestor. |
-| `data/` | Instructions for obtaining the licensed dataset. No data are stored in this repository. |
+| `src/hrguard/` | The analysis as an importable package: measurement (`raw`, `windows`, `signals`, `endpoint`, `features`, `measure`), prediction (`arms`), deployment (`online`), statistics (`stats`) and plot data (`figuredata`). |
+| `scripts/` | One stage per numbered script, plus the single public entry point `reproduce.py`. |
+| `tests/` | 99 unit tests on synthetic fixtures; no network and no licensed data. |
+| `configs/protocol.json` | Frozen constants and the participant split, generated from the modules by `scripts/gen_configs.py` and checked against them by a test. The split is **not** in a separate `cohort.json`. |
+| `evidence/` | Committed aggregate records: confirmation ledger, claim freeze, independent recomputation and the all-budget policy crosscheck. |
+| `docs/PAPER_TO_CODE.md` | Equation / claim / figure → function → evidence map, statistical populations, known disagreements and undistributed inputs. |
+| `REPRODUCE.md` | Commands, inputs, outputs and expected values for every supported run. |
+| `legacy/original_dev/` | Verbatim ancestor scripts with SHA256 digests. Not imported or executed. |
+| `data/README.md` | How to obtain the licensed dataset. No participant data are stored here. |
 
 ## Install
 
-Python 3.12 or newer is required by the pinned scientific stack. The pinned
-environment is the one that produced the frozen artefacts:
+Python 3.12 or newer. The frozen environment used Python 3.13.14, numpy 2.5.4,
+pandas 3.1.0, scipy 1.18.1, scikit-learn 1.9.1 and openpyxl 3.1.5.
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
+source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
 python -m pip install -U pip
 python -m pip install -e ".[test]"
-python -m pytest -q
+python scripts/reproduce.py check  # imports, tests and headline reassembly; no data needed
+python scripts/reproduce.py demo   # five-window synthetic example; no data needed
 ```
 
-`pip install -e .` puts `hrguard` on the path, so `scripts/` can be run
-directly. Without installing, prefix the commands with `PYTHONPATH=src`.
+On Windows, every command in `REPRODUCE.md` works with PowerShell paths; set
+`$env:HRGUARD_DATA = "C:\path\to\GalaxyPPG\extracted"` and pass `--out outputs`.
+On Linux/macOS use `export HRGUARD_DATA=/path/to/extracted`.
 
 ## Data
 
-The dataset is **not** redistributed here. It is GalaxyPPG v1.0.0, published
-under CC BY 4.0 at Zenodo record
-[14635823](https://zenodo.org/records/14635823) (DOI `10.5281/zenodo.14635823`),
-with the authors' own preprocessing code at
+The recordings are not redistributed. The study uses GalaxyPPG v1.0.0,
+published under CC BY 4.0 at [Zenodo record 14635823](https://zenodo.org/records/14635823)
+(DOI `10.5281/zenodo.14635823`), with upstream preprocessing code at
 [Kaist-ICLab/GalaxyPPG-Supplementary-Code](https://github.com/Kaist-ICLab/GalaxyPPG-Supplementary-Code).
-Check the upstream terms before any redistribution of your own.
+Download the archive, extract it or use `hrguard.prepare.unpack_dev`, and point
+`HRGUARD_DATA` at the folder containing `P02/...`, `P03/...` and so on. Only the
+18 development participants are assigned by the frozen hash rule; P01 and P07
+fail the source audit, leaving 16 evaluable participants. The six held-out
+participants (P08, P13, P17, P19, P20, P23) are named in `configs/protocol.json`
+but their files are not distributed.
 
-Download the archive, then either extract the participant folders yourself or
-let the intake step do it:
-
-```bash
-python -c "from hrguard.prepare import unpack_dev; \
-    unpack_dev('path/to/GalaxyPPG.zip', 'data/raw', 'outputs/zip_manifest.json')"
-```
-
-Only the development participants are extracted, five files each; the held-out
-participants stay inside the archive unless you open them deliberately.
-
-The layout expected under `data/raw` (or `$HRGUARD_DATA`) is one folder per
-participant:
-
-```
-data/raw/P02/GalaxyWatch/PPG.csv
-data/raw/P02/GalaxyWatch/HR.csv
-data/raw/P02/GalaxyWatch/ACC.csv
-data/raw/P02/PolarH10/HR.csv
-data/raw/P02/Event.csv
-```
-
-The participant split is frozen in `configs/cohort.json`: 18 development
-participants and 6 held-out participants, assigned by a published hash rule that
-never looked at a label. Participants whose files are absent are excluded by the
-source audit rather than silently dropped downstream.
-
-## Running the measurement
-
-Every command below reads only from the paths you pass and writes only into
-`outputs/` or the `--out` you name. `$RAW` is the raw data root; `$OUT` is
-`outputs/evidence`.
+## Quick use
 
 ```bash
-export HRGUARD_DATA=/path/to/data/raw
-OUT=outputs/evidence
+# Everything that can run without the recordings:
+python scripts/reproduce.py check
+python scripts/reproduce.py demo
 
-# 1. Source audit: file presence, clock rule, evaluability
-python scripts/01_audit_raw.py --raw "$HRGUARD_DATA" --out $OUT/raw_audit_dev.json
+# With the licensed dataset:
+export HRGUARD_DATA=/path/to/extracted
+python scripts/reproduce.py dev --out outputs                 # measurement, stages 01-06
+python scripts/reproduce.py predict --out outputs             # five arms + OOF, stage 13
+python scripts/reproduce.py online --out outputs              # 3 views x 4 budgets, stage 14
+python scripts/reproduce.py figures --out outputs --with-traces  # 18 panels, stage 15
+# or: python scripts/reproduce.py all --out outputs --with-traces
 
-# 2. Window audit: 8 s windows, 2 s stride, three-state label
-python scripts/02_probe_windows.py --raw "$HRGUARD_DATA" \
-    --audit $OUT/raw_audit_dev.json --out $OUT/window_probe_dev.json
-
-# 3. Uniform resampling of the legal channels
-python scripts/03_extract_signals.py --raw "$HRGUARD_DATA" \
-    --audit $OUT/raw_audit_dev.json --probe $OUT/window_probe_dev.json \
-    --out $OUT/dev_features.csv
-
-# 4. Window universe with reference values attached
-python scripts/04_build_universe.py --raw "$HRGUARD_DATA" \
-    --audit $OUT/raw_audit_dev.json --out $OUT/pivot/endpoint_audit.json
-# writes $OUT/pivot/endpoint_audit.json (report) and
-#        $OUT/pivot/endpoint_audit_windows.csv (the window table)
-
-# 5. Legal feature table
-python scripts/05_extract_features.py --raw "$HRGUARD_DATA" \
-    --audit $OUT/raw_audit_dev.json \
-    --universe $OUT/pivot/endpoint_audit_windows.csv \
-    --old-features $OUT/dev_features.csv \
-    --out $OUT/pivot/pivot_features.csv --receipt $OUT/feature_receipt.json
-
-# 6. Frozen estimands, cluster bootstrap and criteria.
-#    The dev-verify stage asserts the frozen reference values and exits non-zero
-#    if any of them moves.
-python scripts/06_dev_verify.py --stage dev-verify --raw "$HRGUARD_DATA"
+python scripts/reproduce.py --dry-run all --out outputs       # inspect commands first
 ```
 
-The exploratory analyses behind Table 3 of the manuscript run on the same raw
-root:
+See `REPRODUCE.md` for each stage's expected output and `docs/PAPER_TO_CODE.md`
+for the manuscript mapping. The generator writes `outputs/`, which is ignored
+by git; committed evidence under `evidence/` is never rewritten.
 
-```bash
-python scripts/07_gap_imputation.py     # no-output gap structure, imputation error
-python scripts/08_motion_blocks.py      # coverage loss under high motion
-python scripts/09_null_contrast.py      # equal-budget null contrast
-python scripts/10_outage_peak.py        # peak underestimation inside gaps
-```
+## What can and cannot be reproduced
 
-The prediction, deployment and figure stages chain onto the same artefacts:
+Reproducible from the licensed data: the three-state labels, window universe,
+legal feature table, frozen estimands and intervals, the five-arm cross-fitting,
+all three online policies at all four budgets, and the 18 plot-data panels.
 
-```bash
-# 13. Five-arm cross-fitting: per-fold fitting, out-of-fold scores, no search
-python scripts/13_cross_fit.py \
-    --features $OUT/pivot/pivot_features.csv \
-    --universe $OUT/pivot/endpoint_audit_windows.csv \
-    --out $OUT/pivot/crossfit.json
-# writes $OUT/pivot/crossfit_oof.csv (one row per pair, all six arm scores)
-#    and $OUT/pivot/crossfit.json (folds, chosen rules, coefficients, AUROC ladder)
-
-# 14. The three online alarm policies over the out-of-fold scores.
-#     --policy all runs controlled, uncontrolled and crossthreshold and keeps
-#     their records apart; they are not interchangeable, see docs/PROTOCOL_NOTES.md
-python scripts/14_online_audit.py \
-    --oof $OUT/pivot/crossfit_oof.csv \
-    --universe $OUT/pivot/endpoint_audit_windows.csv \
-    --policy all --out $OUT/pivot/online.json
-
-# 15. The 18 plot-data panels, in manuscript order.
-#     Omit --raw to skip Fig. 4a/4b, which need the recordings; they are then
-#     marked NOT_PRODUCED_MISSING_INPUT rather than filled with a placeholder.
-python scripts/15_build_figure_data.py \
-    --universe $OUT/pivot/endpoint_audit_windows.csv \
-    --sealed evidence/V1_7_CONFIRMATION_RESULT.json \
-    --crossfit $OUT/pivot/crossfit.json --online $OUT/pivot/online.json \
-    --raw "$HRGUARD_DATA" --audit $OUT/raw_audit_dev.json \
-    --out $OUT/plot_data.xlsx
-```
-
-## Expected outputs
-
-| Command | Output | What to check |
-| --- | --- | --- |
-| `01` | `outputs/evidence/raw_audit_dev.json` | `summary.state_counts` — participants with a missing required file are marked, not dropped |
-| `02` | `outputs/evidence/window_probe_dev.json` | `bad10` and `watch_ok` are the numerator and denominator of the wrong-output count |
-| `04` | `outputs/evidence/pivot/endpoint_audit_windows.csv` | on the development cohort: 24,924 windows, 726 wrong, 2,723 no-output, ratio 0.210496 |
-| `06` | `outputs/evidence/v1_6/v1_6_dev_verify.json` | `state == "DEV_VERIFY_OK"`; `layer1_estimand_layer.all_pass == true`; `layer2_window_layer.mismatches[*].n_differing == 0` |
-| `11` | `outputs/V1_7_CONFIRMATION_RESULT.json` | reproduces the committed record byte for byte from committed artefacts |
-| `12` | `outputs/evidence/v1_7/v1_7_independent_verification.json` | independent recomputation of the same ratio from the held-out files, when you have authorised access to them |
-| `13` | `outputs/pivot/crossfit.json` | 20,171 onset rows, 141 episodes, 14.38 monitored hours; AUROC 0.5000 / 0.6118 / 0.8234 / 0.8305 / 0.8822 / 0.5064; `folds[*].train_subjects` and `test_subjects` disjoint |
-| `14` | `outputs/pivot/online.json` | `denominator_kind == "onset_episode"` in every record; `monitored_hours` stated once per record; recall at 40 alarms/h = 0.2908 in the controlled view |
-| `15` | `outputs/pivot/plot_data.xlsx` | 18 panels plus `00_INDEX`; every row of the index carries `n_data_rows`, `source_file` and `verification_status`; no zero-filled gaps |
-
-The reproduction check that needs no data at all is the assembly step: it
-re-derives the headline record from the committed artefacts in `evidence/`.
-
-```bash
-python scripts/11_build_result.py
-diff <(python -c "import json;print(json.dumps(json.load(open('outputs/V1_7_CONFIRMATION_RESULT.json')),sort_keys=True,indent=1))") \
-     <(python -c "import json;print(json.dumps(json.load(open('evidence/V1_7_CONFIRMATION_RESULT.json')),sort_keys=True,indent=1))")
-```
-
-## What this code does and does not reproduce
-
-Reproducible from the licensed data with the commands above: the three-state
-label, the window universe, the legal feature table, the frozen estimands (E1
-and its interval, the subject-equal variant, the activity gradient, the
-between-participant spread, the refusal rate, the variance decomposition) and
-the exploratory analyses of Table 3.
-
-The held-out cohort is a **single-shot** protocol. Its counts are committed in
-`evidence/`, and `scripts/12_verify_result.py` re-derives them from the held-out
-files, but the repository will not re-run the confirmation: the script refuses to
-proceed unless `HRGUARD_SEALED_AUTHORIZED=1` is set, and the held-out files are
-not distributed here. Re-running a one-shot confirmation on the same inputs
-would not be a confirmation.
-
-The prediction and deployment analyses **are** included as code:
-`hrguard.arms` (`scripts/13_cross_fit.py`) fits the five arms and writes the
-out-of-fold table, `hrguard.online` (`scripts/14_online_audit.py`) runs the three
-alarm policies over it, and `hrguard.figuredata`
-(`scripts/15_build_figure_data.py`) turns those records into the 18 plot-data
-panels in manuscript order. The learner is fixed — one logistic regression with a
-stated `C`, no hyperparameter search — and the split geometry is asserted on
-every run rather than assumed.
-
-What is not included is the **input** to those stages: the per-window
-feature table and the out-of-fold prediction table are keyed by participant and
-are not redistributable. Anyone holding the licensed dataset can regenerate both,
-end to end; nobody can re-derive them from this repository alone. The number each
-panel plots can be checked against `docs/PAPER_TO_CODE.md`, which names the
-function and the artefact behind every value.
-
-Where the manuscript and this code disagree, the manuscript is the record of
-what was done and this code is the instrument; a disagreement is a bug in the
-instrument and should be reported as one.
-
-## Licence
-
-No open-source licence has been granted yet. The copyright holder has not chosen
-one, so this repository is published for inspection and review and all rights
-are reserved; see `LICENSE`. The upstream dataset is a separate work under
-CC BY 4.0 and is not covered by that statement.
-
-## Citation
-
-`CITATION.cff` describes this software. The manuscript is not published yet, so
-no article DOI is asserted anywhere in this repository. If you use the method,
-cite the dataset and this repository:
-
-> Galaxy-HRGuard v0.1.0. Three-state reliability measurement for wrist heart
-> rate. https://github.com/phr-devil/Galaxy-HRGuard
+Not reproduced here: the held-out confirmation is single-shot and is never
+re-run; participant-keyed feature and out-of-fold tables are not published; the
+manuscript and the rendered figures are not distributed, so a plotted number can
+be checked but the original typesetting cannot. These boundaries are argued in
+`docs/PAPER_TO_CODE.md`, section 10. No held-out prediction or alerting result
+exists, and there was no hyperparameter search.
 
 ## Verification status
 
-Checked with the pinned environment on a clean virtual environment
-(Python 3.13.14, numpy 2.5.4, pandas 3.1.0, scipy 1.18.1, scikit-learn 1.9.1,
-openpyxl 3.1.5). The measurement rows were last confirmed on 2026-11-08; the
-prediction, deployment and figure rows were added with the analysis package and
-confirmed on the same environment.
-
 | Check | Result |
 | --- | --- |
-| `pip install -e ".[test]"` in a fresh venv | succeeds |
-| `pytest -q` | 94 passed |
-| Import of every module | succeeds |
-| Participant split regenerated from the published seed | reproduces the frozen held-out set |
-| Window universe rebuilt from the raw development files | 24,924 windows, 726 wrong, 2,723 no-output |
-| `06_dev_verify.py --stage dev-verify` | `DEV_VERIFY_OK` |
-| Window layer rebuilt and compared row by row | 24,924 rows × 5 columns, 0 differences |
-| Frozen development estimands recomputed | all 8 agree to `0.00e+00` |
-| Headline record reassembled from committed artefacts | identical to the committed record |
-| Five-arm cross-fitting on the development cohort | 20,171 onset rows, 141 episodes, 14.38 h; AUROC 0.5000 / 0.6118 / 0.8234 / 0.8305 / 0.8822 / 0.5064, matching the frozen pilot record |
-| Split geometry asserted on every cross-fit run | no participant on both sides, ≤ 4 scored per fold, one out-of-fold score per row |
-| Three alarm policies compared against the historical implementations | 0.00e+00 difference in recall and alarm count at 20 and 40 alarms/h |
-| Figure-data workbook regenerated and compared panel by panel | 16 of 18 panels bit-identical to the frozen export; the other two differ only through the monitored-hours rounding, see `docs/PAPER_TO_CODE.md` |
-| `configs/protocol.json` rebuilt from the modules | identical to the committed file |
+| `pip install -e ".[test]"`, imports, `pytest -q` | 99 passed on Python 3.13.14 and 3.12 under GitHub Actions |
+| Window universe from raw development files | 24,924 windows, 726 wrong, 2,723 no output |
+| Frozen development estimands | all agree to `0.00e+00` |
+| Five-arm cross-fitting | 20,171 onset rows, 141 episodes, 14.38 h; AUROC 0.500 / 0.612 / 0.823 / 0.830 / 0.882 / 0.506 |
+| All-budget policy crosscheck | 460 stored comparisons, 60 direct calls; `0.00e+00` function-level difference |
+| Figure plot data | 16 of 18 panels bit-identical to the frozen export; two differ only through hours rounding (14.38 vs 14.3802 h) |
+| Protocol export | `configs/protocol.json` equals the generator output |
 
-The development estimands that reproduce exactly are the wrong-output share
-(0.2104957959), its subject-equal variant (0.1905505978), the within-participant
-activity gradient (3.6473391616), the quartile ratio of participant error rates
-(3.8260548995), the refusal rate (0.1086692670), and the variance decomposition
-(0.4327 for participant, 0.1283 for intensity class, 0.4390 for the interaction).
+Known manuscript issues are recorded in `docs/PAPER_TO_CODE.md`, section 8:
+the Fig.S1 caption gives −5.9 pp where the data give −14.3 pp, and earlier
+figure numbers (`Fig10a`, `FigS3`) must not be used in place of the current
+Fig.6a and Fig.S2. Neither manuscript was modified.
 
-`v0.1.0` remains a research code release rather than a validated reproduction
-package. Two limits are deliberate: the held-out confirmation is never re-run on
-inputs that have already been looked at, and the per-participant prediction
-tables that the prediction and figure stages consume are not distributed. Both
-are argued in `docs/UNAVAILABLE.md`; neither is a gap in the code.
+## Licence and citation
+
+No open-source licence has been granted; see `LICENSE`. The upstream dataset is
+a separate work under CC BY 4.0. `CITATION.cff` describes this software. The
+manuscript is not yet published, so no article DOI is asserted.
+
+> Galaxy-HRGuard v0.1.0. Three-state reliability measurement for wrist heart
+> rate. https://github.com/phr-devil/Galaxy-HRGuard

@@ -217,7 +217,7 @@
     "paired_test": "two-sided Wilcoxon signed-rank on one difference per participant",
     "auroc_bootstrap_reps": 2000,
     "paired_bootstrap_reps": 10000,
-    "auroc_bootstrap_seed": 20261103,
+    "auroc_bootstrap_seed": 20261104,
     "undefined_resamples": "recorded as 0.5, not dropped"
   },
   "figure_data": {

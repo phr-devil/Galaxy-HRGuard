@@ -63,7 +63,7 @@ interval bounds, with no per-window values.
 
 ## Held-out participants
 
-The split is frozen in `configs/cohort.json` and was fixed by hashing a public
+The split is frozen in `configs/protocol.json` (section `split`) and was fixed by hashing a public
 seed against participant identifiers, before any label was opened. The held-out
 folders are not distributed here. If you have been granted access to them, put
 them under `data/sealed` (or `$HRGUARD_SEALED`) in the same per-participant

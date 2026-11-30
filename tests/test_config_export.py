@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from hrguard import arms, figuredata, measure, online
+from hrguard import arms, figuredata, measure, online, stats
 
 
 def load_generator():
@@ -64,6 +64,16 @@ class TestConstantsAgreeAcrossModules(unittest.TestCase):
 
     def test_budgets_are_the_published_grid(self):
         self.assertEqual(arms.BUDGETS_PER_HOUR, (5.0, 10.0, 20.0, 40.0))
+
+    def test_exported_seeds_match_the_procedures_they_describe(self):
+        cfg = json.loads((ROOT / "configs" / "protocol.json").read_text(encoding="utf-8"))
+        detail = cfg["statistics_detail"]
+        self.assertEqual(detail["paired_bootstrap_reps"], stats.DEFAULT_BOOT)
+        self.assertEqual(detail["auroc_bootstrap_reps"], stats.AUROC_BOOT_REPS)
+        self.assertEqual(detail["auroc_bootstrap_seed"], stats.AUROC_BOOT_SEED)
+        self.assertEqual(cfg["statistics"]["default_n_boot"], measure.E1_BOOT_REPS)
+        self.assertEqual(cfg["statistics"]["seed"], measure.E1_BOOT_SEED)
+        self.assertNotEqual(stats.DEFAULT_SEED, stats.AUROC_BOOT_SEED)
 
     def test_online_series_excludes_the_constant_arm(self):
         self.assertEqual(set(figuredata.ONLINE_MODELS),

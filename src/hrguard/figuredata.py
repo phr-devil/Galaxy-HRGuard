@@ -606,30 +606,52 @@ def trace_panel(raw_root, universe: pd.DataFrame, offsets: dict, event_class: st
 FIGURE_PLAN = (
     ("01_Fig1", "Fig.1", "Study design and reliability-evaluation framework", None,
      "schematic; no plotted series"),
-    ("02_Fig2a", "Fig.2a", "Composition of unreliable windows, DEV and Confirm", "counts", None),
-    ("03_Fig2b", "Fig.2b", "Insufficient share among failures with 95% CI", "confidence",
+    ("02_Fig2a", "Fig.2a", "One erroneous-output episode, four signal tracks", "trace_wrong",
+     "raw samples, no interpolation"),
+    ("03_Fig2b", "Fig.2b", "One no-output episode, gaps preserved", "trace_refused",
+     "raw samples, no interpolation"),
+    ("04_Fig2c", "Fig.2c", "Failure-duration CCDF for both failure classes", "ccdf",
+     "complete step curve"),
+    ("05_Fig3a", "Fig.3a", "Composition of unreliable windows, DEV and Confirm", "counts", None),
+    ("06_Fig3b", "Fig.3b", "No-output share among failures with 95% CI", "confidence",
      "plotted value is the complement of the frozen supply share"),
-    ("04_Fig3", "Fig.3", "Per-participant insufficient share", "participants",
+    ("07_Fig3c", "Fig.3c", "Per-participant no-output share", "participants",
      "Confirm windows-valid denominators are not frozen and stay blank"),
-    ("05_Fig4a", "Fig.4a", "Wrong-value episode trace", "trace_wrong", "raw samples"),
-    ("06_Fig4b", "Fig.4b", "Insufficient-output episode trace", "trace_refused", "raw samples"),
-    ("07_Fig5", "Fig.5", "Failure-duration CCDF", "ccdf", "complete step curve"),
-    ("08_Fig6", "Fig.6", "Availability vs conditional accuracy", "availability", "DEV only"),
-    ("09_Fig7", "Fig.7", "Conditional accuracy vs full correct coverage", "coverage", "DEV only"),
-    ("10_Fig8a", "Fig.8a", "Three output states by activity", "activity_states", "long form"),
-    ("11_Fig8b", "Fig.8b", "Insufficient share among failures by activity", "activity_failures",
+    ("08_Fig4a", "Fig.4a", "Three output states by activity, ordered by unreliable share",
+     "activity_states", "long form"),
+    ("09_Fig4b", "Fig.4b", "No-output share among failures by activity", "activity_failures",
      "denominator is failed windows"),
-    ("12_Fig9", "Fig.9", "Three-state composition, both cohorts", "population",
-     "common reference-valid denominator"),
-    ("13_Fig10a", "Fig.10a", "Offline AUROC for six predictors", "auroc", "stage 13 summary"),
-    ("14_Fig10b", "Fig.10b", "Online recall against nominal budget", "recall", "controlled policy"),
-    ("15_FigS1", "Fig.S1", "Per-participant recall gain over B2", "gains", "budget 20 per hour"),
-    ("16_FigS2", "Fig.S2", "Budget audit, controlled policy", "budget_controlled", None),
-    ("17_FigS3", "Fig.S3", "Budget audit, uncontrolled policy", "budget_uncontrolled",
+    ("10_Fig5a", "Fig.5a", "Three-state composition over one common denominator",
+     "population", "both cohorts"),
+    ("11_Fig5b", "Fig.5b", "Availability against conditional accuracy", "availability",
+     "DEV only"),
+    ("12_Fig5c", "Fig.5c", "Conditional accuracy against full correct coverage",
+     "coverage", "DEV only"),
+    ("13_Fig6a", "Fig.6a", "Offline AUROC for the six arms", "auroc", "stage 13 summary"),
+    ("14_Fig6b", "Fig.6b", "Onset-episode recall against nominal alarm budget",
+     "recall", "controlled policy"),
+    ("15_FigS1", "Fig.S1", "Per-participant recall gain over B2", "gains",
+     "budget 20 per hour"),
+    ("16_FigS2a", "Fig.S2a", "Budget audit, controlled policy", "budget_controlled", None),
+    ("17_FigS2b", "Fig.S2b", "Budget audit, uncontrolled policy", "budget_uncontrolled",
      "zero lead included"),
-    ("18_FigS4", "Fig.S4", "Budget audit, cross-threshold policy", "budget_cross",
+    ("18_FigS2c", "Fig.S2c", "Budget audit, cross-threshold policy", "budget_cross",
      "cutoff from training folds"),
 )
+
+# The 18-panel export made during the paper audit used an older working
+# numbering.  The workbook now follows the published figure numbers, but the
+# old sheet names are kept here so the frozen export can still be compared
+# panel by panel; they are provenance, not an alternative interface.
+LEGACY_FIGURE_SHEETS = {
+    "01_Fig1": "01_Fig1", "02_Fig2a": "05_Fig4a", "03_Fig2b": "06_Fig4b",
+    "04_Fig2c": "07_Fig5", "05_Fig3a": "02_Fig2a", "06_Fig3b": "03_Fig2b",
+    "07_Fig3c": "04_Fig3", "08_Fig4a": "10_Fig8a", "09_Fig4b": "11_Fig8b",
+    "10_Fig5a": "12_Fig9", "11_Fig5b": "08_Fig6", "12_Fig5c": "09_Fig7",
+    "13_Fig6a": "13_Fig10a", "14_Fig6b": "14_Fig10b", "15_FigS1": "15_FigS1",
+    "16_FigS2a": "16_FigS2", "17_FigS2b": "17_FigS3",
+    "18_FigS2c": "18_FigS4",
+}
 
 
 def build(universe: pd.DataFrame, sealed: dict, crossfit: dict | None = None,
@@ -698,6 +720,7 @@ def index_table(status: dict, sheets: dict | None = None) -> pd.DataFrame:
                 vals = [str(v) for v in pd.unique(df["source_file"]) if isinstance(v, str)]
                 src = "; ".join(vals)
         rows.append({"figure_order": order, "sheet_name": name, "figure_panel": panel,
+                     "legacy_sheet_name": LEGACY_FIGURE_SHEETS[name],
                      "n_data_rows": n, "figure_content_in_manuscript": desc,
                      "source_file": src,
                      "verification_status": status.get(name, "NOT_PRODUCED_MISSING_INPUT"),

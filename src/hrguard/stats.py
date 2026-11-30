@@ -19,8 +19,14 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+# Two distinct bootstrap budgets live in this package.  The paired comparison
+# uses 10,000 resamples with the pilot seed; the AUROC interval uses 2,000 with
+# the later resampling seed.  Naming both constants prevents the exported
+# protocol from quoting one seed for the other procedure.
 DEFAULT_BOOT = 10000
 DEFAULT_SEED = 20261103
+AUROC_BOOT_REPS = 2000
+AUROC_BOOT_SEED = 20261104
 
 
 def auroc(y, s) -> float:
@@ -102,7 +108,8 @@ def paired_bootstrap(diffs, higher_is_better: bool = True,
             "top1_share_of_total_gain": top1, "top3_share_of_total_gain": top3}
 
 
-def cluster_bootstrap_auroc(y, s, groups, n_boot: int = 2000, seed: int = 20261104) -> dict:
+def cluster_bootstrap_auroc(y, s, groups, n_boot: int = AUROC_BOOT_REPS,
+                            seed: int = AUROC_BOOT_SEED) -> dict:
     """95% interval for a pooled AUROC, resampling participants with replacement.
 
     The scores are fixed; only the participant composition is resampled.  A
